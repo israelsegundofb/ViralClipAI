@@ -71,6 +71,15 @@ export function highlights({duration:D,levels=[],scenes=[],cues=[]},limit=60){
     out.push({s,e,pivot,title,reason:phrase?'Fala em destaque':visual[i]>.6?'Cena':loud[i]>.72?'Áudio':'Ritmo'})
     if(out.length>=goal||D<=cap)break
   }
+  if(D<=cap&&D>=24&&ranked[0]?.score>.02){
+    // Give short sources a focused highlight as well as the option of keeping the whole video.
+    const full=out[0],target=Math.min(40,D*.62)
+    const start=snap(full.pivot-target*.38,0,D-target)
+    const stop=snap(start+target,Math.max(full.pivot+.2,start+target*.7),Math.min(D,start+target*1.15))
+    if(stop<=D&&start<=full.pivot&&stop-start<cap-.1){
+      return [{...full,s:round(start),e:Math.min(D,round(stop))},{...full,title:'Vídeo completo',reason:'Completo'}]
+    }
+  }
   return out.sort((a,b)=>a.s-b.s)
 }
 export const fxNames={pop:'Pop',boing:'Mola',fail:'Ops!',scratch:'Disco',ding:'Sino',whoosh:'Passagem',impact:'Impacto',whistle:'Assobio'}

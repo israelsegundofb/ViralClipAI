@@ -15,7 +15,7 @@ self.onmessage=async ({data})=>{
         const {pipeline,env}=await import(/* @vite-ignore */ url)
         env.allowLocalModels=false
         env.backends.onnx.wasm.numThreads=1
-        recognizer=await pipeline('automatic-speech-recognition','Xenova/whisper-tiny',{
+        recognizer=await pipeline('automatic-speech-recognition',data.precise?'Xenova/whisper-base':'Xenova/whisper-tiny',{
           device:'wasm',dtype:'q8',progress_callback:p=>{
             if(p.status==='progress')postMessage({progress:p.progress/100})
           }

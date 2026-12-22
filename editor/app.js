@@ -50,11 +50,11 @@ function makeCuts(){
   const out=highlights(src,Number($('#limit').value))
   return out.map((base,i)=>{
     const name=src.demo?['Fim de tarde','Últimos raios','Mar aberto','Céu de verão'][i%4]:base.title
-    const snippet=src.cues.length?name.split(/\s+/).slice(0,8).join(' '):''
+    const snippet=src.cues.length&&base.reason==='Fala em destaque'?name.split(/\s+/).slice(0,8).join(' '):''
     const title=src.demo?['Fim de\ntarde','Últimos\nraios','Mar\naberto','Céu de\nverão'][i%4]:snippet
     const q={...base,name,title,x:.5,y:.44,zoom:1,fit:'cover',size:.94,style:'impact',accent:'#c2f76d',
       whole:false,progress:true,subs:true,original:1,musicVol:.2,voiceVol:1,fxVol:.38,voice:null,music:null,
-      tone:'clean',voiceId:'pt_BR-faber-medium',script:src.demo?'Quando o sol encosta no mar, o céu do Ceará muda de cor.':src.cues.length?name.slice(0,320):'',custom:false}
+      tone:'clean',voiceId:'pt_BR-faber-medium',script:src.demo?'Quando o sol encosta no mar, o céu do Ceará muda de cor.':snippet?name.slice(0,320):'',custom:false}
     q.effects=autoFX(src,q)
     return q
   })
@@ -69,7 +69,7 @@ function reset(){
   $('#transcribe').title=src.demo?'Importe um vídeo com áudio para transcrever':'Reconhecimento de voz local'
 }
 function choices(){
-  $('#choices').innerHTML=cuts.map((q,i)=>'<button class="candidate '+(q===c?'on':'')+'" data-select="'+i+'"><img alt="" class="thumb" src="'+nearest(q.pivot).thumb+'"><div><small class="rank">CORTE '+String(i+1).padStart(2,'0')+' · '+Math.ceil(q.e-q.s)+' s</small><strong class="truncate">'+esc(q.name)+'</strong><small>'+clock(q.s)+' — '+clock(q.e)+'</small></div></button>').join('')
+  $('#choices').innerHTML=cuts.map((q,i)=>'<button class="candidate '+(q===c?'on':'')+'" data-select="'+i+'"><img alt="" class="thumb" src="'+nearest(q.pivot).thumb+'"><div><small class="rank">CORTE '+String(i+1).padStart(2,'0')+' · '+Math.max(.1,Math.round((q.e-q.s)*10)/10).toLocaleString('pt-BR')+' s</small><strong title="'+esc(q.name)+'" class="truncate">'+esc(q.name)+'</strong><small>'+clock(q.s)+' — '+clock(q.e)+'</small></div></button>').join('')
 }
 $('#choices').onclick=e=>{const b=e.target.closest('[data-select]');if(b)choose(+b.dataset.select)}
 function choose(i){
@@ -103,6 +103,7 @@ function pause(){
 }
 async function toggle(){
   if(playing)return pause()
+  try{preListen?.stop()}catch{}
   if(cursor>=c.e-.04)jump(c.s)
   const ctx=soundContext()
   playing=true;$('#play').innerHTML=icon('pause');$('#play').ariaLabel='Pausar'
@@ -143,7 +144,7 @@ function limitRange(start,end,which){
   const delta=start-c.s
   c.s=start;c.e=Math.min(end,start+cap)
   c.pivot=clamp(c.pivot,c.s,c.e)
-  if(c.custom)c.effects=c.effects.map(f=>({...f,t:round(f.t-delta)})).filter(f=>f.t>=0&&f.t<c.e-c.s)
+  if(c.custom)c.effects=c.effects.map(f=>({...f,t:round(f.t-(which==='both'?0:delta))})).filter(f=>f.t>=0&&f.t<c.e-c.s)
   else c.effects=c.tone==='off'?[]:autoFX(src,c,c.tone==='fun')
 }
 function timeline(freeze=false){
@@ -188,7 +189,13 @@ $('#track').onpointerdown=e=>{
   pause();const id=e.target.id
   drag={id,x:e.clientX,at:timeAt(e),before:capture(),moved:false}
   $('#track').setPointerCapture(e.pointerId)
-  if(id!=='start'&&id!=='end')jump(drag.at)
+  if(id!=='start'&&id!=='end'){
+    if(drag.at<c.s||drag.at>c.e){
+      const d=c.e-c.s,begin=clamp(drag.at-d*.3,0,src.duration-d)
+      limitRange(begin,begin+d,'both');drag.edited=true;timeline(true)
+    }
+    jump(drag.at)
+  }
 }
 $('#track').onpointermove=e=>{
   if(!drag||Math.abs(e.clientX-drag.x)<2)return
@@ -227,7 +234,7 @@ function panel(){
   $$('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab))
   let html=''
   if(tab==='clip'){
-    html='<div class="row spread"><h2>Ajustar corte</h2><span class="duration">'+(c.e-c.s).toFixed(1).replace('.',',')+' s</span></div><div class="pair">'+
+    html='<div class="row spread"><h2>Ajustar corte</h2><span class="duration">'+(Math.round((c.e-c.s)*10)/10).toFixed(1).replace('.',',')+' s</span></div><div class="pair">'+
     ['s','e'].map(k=>'<div><label for="v'+k+'">'+(k==='s'?'Início':'Fim')+'</label><input class="timefield" id="v'+k+'" value="'+clock(c[k],true)+'" data-time="'+k+'"><button class="flat" data-here="'+k+'">Usar posição</button></div>').join('')+'</div><hr>'+
     '<h3>Enquadramento</h3>'+segment('fit',{cover:'Preencher',contain:'Ajustar'})+range('zoom','Zoom',100,220)+range('x','Posição horizontal')+
     '<hr><h3>Movimento</h3>'+segment('style',{impact:'Impacto',glide:'Suave',still:'Fixo'})+toggleField('progress','Barra de progresso')+
@@ -236,7 +243,7 @@ function panel(){
     html='<h2>Texto de abertura</h2><textarea aria-label="Texto de abertura" data-field="title" rows="3" maxlength="80" placeholder="Escreva o título do corte">'+esc(c.title)+'</textarea>'+
       '<div class="row">'+['#c2f76d','#ffffff','#ffdf4a','#fb8b73','#a8beff','#d2a7ff'].map(v=>'<button aria-label="Cor '+v+'" data-k="accent" data-value="'+v+'" class="swatch '+(c.accent===v?'on':'')+'" style="--c:'+v+'"></button>').join('')+'</div>'+
       range('size','Tamanho',50,104)+range('y','Posição vertical')+toggleField('whole','Mostrar durante todo o corte')+'<hr><h3>Legendas animadas</h3>'+
-      (src.cues.length?toggleField('subs','Destacar palavra por palavra')+hint('O tempo das palavras é estimado dentro de cada frase.')+action('editCaptions','Revisar legendas','type'):
+      (src.cues.length||c.voice&&c.voiceText?toggleField('subs','Destacar palavra por palavra')+hint('O tempo das palavras é estimado dentro de cada frase.'+(c.voice&&c.voiceText?' A legenda da narração usa o roteiro gerado.':''))+(src.cues.length?action('editCaptions','Revisar legendas','type'):''):
       hint('Use a análise de falas ou importe um arquivo de legendas.'))+action('importSrt','Carregar SRT ou VTT','upload')
   }else if(tab==='sound'){
     html='<h2>Mixer de áudio</h2>'+range('original','Som do vídeo')+range('voiceVol','Narração')+range('fxVol','Efeitos sonoros')+range('musicVol','Trilha musical')+'<hr><h3>Trilha musical</h3>'+
@@ -321,11 +328,24 @@ options.onclick=e=>{
 function editCaptions(){
   const cues=src.cues.filter(x=>x.s<c.e&&x.e>c.s)
   open('<h2>Revisar legendas</h2><div style="max-height:48vh;overflow:auto">'+cues.map(q=>'<label>'+clock(q.s,true)+'</label><textarea class="wide">'+esc(q.text)+'</textarea>').join('')+'</div><button class="primary" id="saveCaps">Aplicar ao vídeo</button><button data-close>Cancelar</button>')
-  $('#saveCaps').onclick=()=>{$$('#modal textarea').forEach((t,i)=>cues[i].text=t.value.trim());dialog.close();paint()}
+  $('#saveCaps').onclick=()=>{
+    $('#modal textarea').forEach((t,i)=>{
+      const old=cues[i].text,next=t.value.trim()
+      if(old===next)return
+      cues[i].text=next
+      for(const cut of cuts){
+        if(cut.name===old)cut.name=next||'Trecho selecionado'
+        if(cut.script===old.slice(0,320))cut.script=next.slice(0,320)
+        if(cut.title===old.split(/\s+/).slice(0,8).join(' '))cut.title=next.split(/\s+/).slice(0,8).join(' ')
+        if(!cut.custom&&cut.tone!=='off')cut.effects=autoFX(src,cut,cut.tone==='fun')
+      }
+    })
+    dialog.close();choices();panel();timeline()
+  }
 }
 for(const k of ['voice','music'])$('#'+k+'File').onchange=e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return
-  task('Lendo áudio',()=>decode(f),b=>{remember();c[k]=b;c[k+'Name']=f.name;panel();jump(c.s)})
+  task('Lendo áudio',()=>decode(f),b=>{remember();if(k==='voice')c.voiceText='';c[k]=b;c[k+'Name']=f.name;panel();jump(c.s)})
 }
 function analyzer(signal,worker,data,title){
   return new Promise((resolve,reject)=>{
@@ -353,11 +373,11 @@ function narrate(){
       return await decode(wav)
     }finally{worker.terminate()}
   },b=>{
-    remember();c.voice=b;c.voiceName=c.voiceId.includes('faber')?'Faber':'Edresson';panel();jump(c.s)
+    remember();c.voice=b;c.voiceText=c.script.trim();c.voiceName=c.voiceId.includes('faber')?'Faber':'Edresson';panel();jump(c.s)
     toast('Narração adicionada ao corte.');listen(b,c.voiceVol)
   })
 }
-function transcribe(){
+function transcribe(precise){
   task('Analisando falas',async signal=>{
     const {readAudio}=await media(),worker=new Worker(new URL('./speech.js',import.meta.url),{type:'module'})
     const cues=[]
@@ -368,7 +388,7 @@ function transcribe(){
         report(label,t/src.duration)
         const b=await readAudio(src,t,end,16000,true,signal)
         const pcm=b.getChannelData(0).slice()
-        const {chunks}=await analyzer(signal,worker,{action:'asr',pcm},label)
+        const {chunks}=await analyzer(signal,worker,{action:'asr',pcm,precise},label)
         for(const x of chunks){
           let s=t+(x.timestamp[0]||0),e=Math.min(end,t+(x.timestamp[1]??end-t))
           if(e>s&&x.text.trim())cues.push({s,e,text:x.text.trim()})
@@ -379,7 +399,10 @@ function transcribe(){
     return cues
   },data=>{src.cues=data;reset();toast('Cortes atualizados. Revise a transcrição em Texto.')})
 }
-$('#transcribe').onclick=()=>confirmStep('Analisar falas em português','O reconhecimento roda neste dispositivo e baixa o modelo Whisper no primeiro uso. Pode levar alguns minutos. Ao terminar, os cortes e ajustes serão recriados usando a transcrição.','Transcrever e selecionar cortes',transcribe)
+$('#transcribe').onclick=()=>{
+  open('<h2>Analisar falas em português</h2><p>O reconhecimento é local. O primeiro uso baixa o modelo Whisper. Ao concluir, os cortes e ajustes serão recriados. Revise nomes e números antes de publicar.</p><label for="speechModel">Modelo de transcrição</label><select id="speechModel"><option value="base">Mais preciso · Whisper Base</option><option value="tiny">Mais rápido · Whisper Tiny</option></select><button class="primary" id="asr">Transcrever e selecionar cortes</button><button data-close>Cancelar</button>')
+  $('#asr').onclick=()=>{const precise=$('#speechModel').value==='base';dialog.close();transcribe(precise)}
+}
 $('#loadCaps').onclick=()=>$('#capsFile').click()
 $('#capsFile').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return

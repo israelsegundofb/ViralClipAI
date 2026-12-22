@@ -114,7 +114,8 @@ export function frame(g,src,c,t,image){
     }
     g.restore()
   }
-  const sub=c.subs&&captionAt(src.cues,t)
+  const voiceCue=c.voice&&c.voiceText&&c.voiceVol>0&&u<c.voice.duration
+  const sub=c.subs&&(voiceCue?captionAt([{s:0,e:c.voice.duration,text:c.voiceText}],u):captionAt(src.cues,t))
   if(sub){
     g.font='bold 41px Arial';g.textAlign='left';g.textBaseline='middle'
     const words=sub.words,lines=[[]];let width=0

@@ -21,3 +21,10 @@ test('Reconhece SRT e VTT, sincroniza a reação após a fala',()=>{
   assert.equal(fx[1].id,'fail')
   assert.ok(fx[1].t+53>=cues[0].e && fx[1].t+53<cues[1].s)
 })
+
+test('Sugere também um momento curto caso o arquivo já esteja dentro do limite',()=>{
+  const cuts=highlights({duration:80,levels:[],scenes:[{t:50,change:.9}],cues:[]},90)
+  assert.equal(cuts.length,2)
+  assert.ok(cuts[0].s<=50&&cuts[0].e>=50&&cuts[0].e-cuts[0].s<80)
+  assert.equal(cuts[1].e,80)
+})
