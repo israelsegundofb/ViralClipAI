@@ -77,8 +77,9 @@ export async function encoding(width){
 }
 export async function render(src,c,config,report,signal){
   const {width,height,bitrate,codec,audio,ext}=config, fps=30
-  // Reserve two frames for AAC priming and rounding at the hard 90 second boundary.
-  const count=Math.max(1,Math.floor(Math.min(90-2/fps,c.e-c.s)*fps+.00001)),du=count/fps
+  // AAC encoders can add up to several packets at flush (over two frames on macOS).
+  // Use an integer number of frames and check the muxed container before offering it.
+  const count=Math.max(1,Math.min(90*fps-4,Math.floor((c.e-c.s)*fps+.00001))),du=count/fps
   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height
   const g=canvas.getContext('2d',{alpha:false})
   report('Preparando o áudio',0)
@@ -122,7 +123,8 @@ export async function render(src,c,config,report,signal){
     try{
       const track=await probe.getPrimaryVideoTrack(),audioTrack=await probe.getPrimaryAudioTrack()
       const duration=await probe.computeDuration()
-      if(!track||!audioTrack||duration>90.0001||Math.abs(duration-du)>.15)throw Error('O arquivo não passou na verificação de áudio e duração.')
+      if(!track||!audioTrack)throw Error('Faltou uma faixa de vídeo ou áudio na exportação.')
+      if(!Number.isFinite(duration)||duration>90.0001||Math.abs(duration-du)>.15)throw Error('Duração inválida após a exportação ('+duration.toFixed(3)+' s). Reduza o fim em 0,2 s e tente de novo.')
       return {blob,duration}
     }finally{probe.dispose()}
   }catch(e){if(out.state==='started')await out.cancel().catch(()=>{});throw e}

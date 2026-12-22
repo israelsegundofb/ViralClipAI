@@ -514,13 +514,14 @@ function importFile(file){
     video.src=s.url;video.preload='auto'
     video.onloadedmetadata=()=>{if(c)jump(c.s)}
     tab='clip'
-    if(first&&preset&&preset.cuts.every(q=>q.e<=s.duration)){
+    if(preset&&preset.cuts.every(q=>q.e<=s.duration)){
       currentLimit='90';$('#limit').value='90';reset(preset.cuts,preset.index)
       toast('Mapa aplicado. Confira a posição das falas antes de exportar.')
     }else{
       reset()
       toast(first&&preset?'O vídeo é curto demais para o mapa. Mostrando sugestões automáticas.':'Cortes selecionados. Para considerar o conteúdo falado, use Analisar falas.')
     }
+    $('#drop b').textContent='Importar vídeo'
     $('#drop small').textContent='ou arraste um arquivo aqui'
   })
   if(src.demo)run()
@@ -556,6 +557,11 @@ $('#export').onclick=()=>{
 }
 src=sample();currentLimit='30';$('#limit').value=currentLimit;reset()
 if(preset){
-  $('#drop small').textContent='Mapa com '+preset.cuts.length+' cortes · use o original'
+  const sel=preset.cuts[preset.index]
+  $('#drop b').textContent='Importar vídeo · '+preset.cuts.length+' cortes'
+  $('#drop small').textContent='Escolha a gravação completa'
   $('#mode').textContent='Aguardando vídeo para aplicar o mapa'
+  $('#badge').textContent='Exemplo'
+  open('<h2>Mapa com '+preset.cuts.length+' cortes</h2><p>Selecione a gravação completa neste computador. O editor vai abrir no corte '+String(preset.index+1).padStart(2,'0')+' de '+clock(sel.s)+' a '+clock(sel.e)+'. Se o arquivo estiver no OneDrive, aguarde a sincronização.</p><button id="startMap" class="primary">Importar vídeo</button><button data-close>Ver demonstração</button>')
+  $('#startMap').onclick=()=>{dialog.close();$('#file').click()}
 }

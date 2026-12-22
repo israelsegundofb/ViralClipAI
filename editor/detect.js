@@ -57,5 +57,5 @@ export async function follow(src,s,e,signal,report){
   }
   if(!g)throw Error('Não foi possível ler as imagens deste corte.')
   const frames=planFrames(samples,ratio)
-  return {s,e,frames,split:frames.some(f=>f.kind==='split'),seen:samples.some(v=>v.faces.length)}
+  return {s,e,frames,split:frames.some(f=>f.kind==='split'),seen:frames.some(v=>v.boxes.length)}
 }
