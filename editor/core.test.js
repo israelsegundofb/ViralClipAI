@@ -28,3 +28,45 @@ test('Sugere também um momento curto caso o arquivo já esteja dentro do limite
   assert.ok(cuts[0].s<=50&&cuts[0].e>=50&&cuts[0].e-cuts[0].s<80)
   assert.equal(cuts[1].e,80)
 })
+
+import {distinctFaces,planFrames,framingAt,rectangles} from './focus.js'
+import {parseMap,fromLink} from './cutmap.js'
+const face=x=>({x,y:.36,w:.10,h:.18,score:.8})
+const layout=(...faces)=>planFrames([{t:10,faces}],16/9)[0]
+test('Rostos juntos, separados e cenas de grupo em 1920 × 1080',()=>{
+  const duo=layout(face(.2),face(.78))
+  assert.equal(duo.kind,'split')
+  for(const reverse of [true,false]){
+    const rects=rectangles(duo,1920,1080,1080,1920,reverse)
+    for(const [i,r] of rects.entries()){
+      const x=duo.boxes[reverse?1-i:i].x*1920
+      assert.ok(x>r.x&&x<r.x+r.width)
+      assert.ok(r.x>=0&&r.y>=0&&r.x+r.width<=1920&&r.y+r.dh<=1080)
+      assert.equal(r.top,i*960)
+      assert.equal(r.width/r.dh,1080/960)
+    }
+  }
+  assert.equal(layout(face(.49),face(.61)).kind,'pair')
+  assert.equal(layout(face(.2),face(.42),face(.8)).kind,'wide')
+  assert.equal(layout().kind,'wide')
+  assert.equal(distinctFaces([face(.2),face(.21),face(.8)]).length,2)
+})
+test('Acompanha movimento, evita uma perda isolada e não desliza na troca de câmera',()=>{
+  const moves=planFrames([.15,null,.26,.84].map((x,i)=>({t:i/4,faces:x?[face(x)]:[],cut:i===3})),16/9)
+  assert.ok(moves.every(f=>f.kind==='one'))
+  assert.ok(framingAt(moves,.31).boxes[0].x>.15)
+  assert.equal(framingAt(moves,.7).boxes[0].x,.84)
+  const rect=rectangles(framingAt(moves,.72),1920,1080,1080,1920)[0]
+  assert.equal(rect.width,607.5)
+  assert.ok(Math.abs(rect.x+rect.width/2-1920*.84)<1)
+})
+test('CSV e links de edição mantêm horários absolutos e rejeitam intervalos inválidos',()=>{
+  const {cuts,rejected}=parseMap('\uFEFFNº,Entrada,Saída,Tema\r\n1,00:06:36,00:08:06,"Um, dois"\r\n2,0,91,Longo\r\n3,2000,2080,Fora',900)
+  assert.equal(cuts.length,1);assert.equal(rejected,2)
+  assert.equal(cuts[0].title,'Um, dois');assert.equal(cuts[0].s,396);assert.equal(cuts[0].e,486)
+  assert.equal(parseMap('Início;Fim;Título\n1;3;Oi',6).cuts[0].title,'Oi')
+  assert.equal(fromLink('#cortes=1&duracao=91'),null)
+  const p=fromLink('#cortes=102,217,303,396&selecionar=4')
+  assert.equal(p.cuts[p.index].s,396)
+  assert.equal(p.cuts[p.index].e,486)
+})

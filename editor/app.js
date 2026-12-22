@@ -1,4 +1,5 @@
 import {clamp,round,clock,seconds,subtitles,highlights,autoFX,fxNames} from './core.js'
+import {parseMap,fromLink} from './cutmap.js'
 import {coast,frame} from './paint.js'
 import {soundContext,decode,overlayAudio,synthBed,route,effect} from './audio.js'
 import {icon} from './icons.js'
@@ -46,25 +47,27 @@ function sample(){
   return {name:'Costa do Sol',duration:96,demo:true,levels,scenes,cues:[],bed:synthBed(96)}
 }
 function nearest(t){return src.scenes.reduce((a,b)=>Math.abs(a.t-t)<Math.abs(b.t-t)?a:b)}
-function makeCuts(){
-  const out=highlights(src,Number($('#limit').value))
+function makeCuts(map){
+  const out=map||highlights(src,Number($('#limit').value))
   return out.map((base,i)=>{
     const name=src.demo?['Fim de tarde','Últimos raios','Mar aberto','Céu de verão'][i%4]:base.title
     const snippet=src.cues.length&&base.reason==='Fala em destaque'?name.split(/\s+/).slice(0,8).join(' '):''
     const title=src.demo?['Fim de\ntarde','Últimos\nraios','Mar\naberto','Céu de\nverão'][i%4]:snippet
-    const q={...base,name,title,x:.5,y:.44,zoom:1,fit:'cover',size:.94,style:'impact',accent:'#c2f76d',
+    const q={...base,name,title,x:.5,y:.44,zoom:1,fit:src.wide?'auto':'cover',track:null,reverse:false,size:.94,style:'impact',accent:'#c2f76d',
       whole:false,progress:true,subs:true,original:1,musicVol:.2,voiceVol:1,fxVol:.38,voice:null,music:null,
       tone:'clean',voiceId:'pt_BR-faber-medium',script:src.demo?'Quando o sol encosta no mar, o céu do Ceará muda de cor.':snippet?name.slice(0,320):'',custom:false}
     q.effects=autoFX(src,q)
     return q
   })
 }
-function reset(){
+function reset(map,index=0){
+  src.mapped=!!map;$('#loadMap').hidden=!!src.demo
   pause();undo=[];redo=[]
-  cuts=makeCuts();choose(0)
+  cuts=makeCuts(map);choose(index)
+  if(index)$('#choices').children[index]?.scrollIntoView({block:'nearest'})
   $('#filename').textContent=src.name;$('#badge').hidden=!src.demo
   $('#amount').textContent=cuts.length
-  $('#mode').textContent=src.demo?'Demonstração • 01:36':(src.cues.length?'Falas + ':'')+(src.audio?'Áudio + cenas':'Cenas')+' • '+clock(src.duration)
+  $('#mode').textContent=src.mapped?'Mapa de cortes • '+clock(src.duration):src.demo?'Demonstração • 01:36':(src.cues.length?'Falas + ':'')+(src.audio?'Áudio + cenas':'Cenas')+' • '+clock(src.duration)
   $('#transcribe').disabled=!!src.demo||!src.audio
   $('#transcribe').title=src.demo?'Importe um vídeo com áudio para transcrever':'Reconhecimento de voz local'
 }
@@ -74,7 +77,28 @@ function choices(){
 $('#choices').onclick=e=>{const b=e.target.closest('[data-select]');if(b)choose(+b.dataset.select)}
 function choose(i){
   pause();c=cuts[i];zoomed=false;cursor=c.s
-  choices();panel();historyState();jump(c.s);timeline()
+  choices();panel();historyState();jump(c.s);timeline();scheduleTracking()
+}
+function tracked(){return c.track&&c.track.s<=c.s&&c.track.e>=c.e}
+let trackTimer
+function scheduleTracking(){
+  clearTimeout(trackTimer)
+  if(src.demo||c.fit!=='auto'||tracked())return
+  trackTimer=setTimeout(()=>{if(!dialog.open&&!playing&&!drag)trackFaces()},370)
+}
+async function trackFaces(){
+  if(src.demo||job||c.fit!=='auto'||tracked())return
+  const cut=c
+  let ok=false
+  await task('Seguindo rostos',async signal=>{
+    const {follow}=await import('./detect.js')
+    return follow(src,cut.s,cut.e,signal,report)
+  },data=>{
+    ok=true;cut.track=data
+    if(!data.seen)toast('Nenhum rosto encontrado. Mantive a cena inteira.')
+    panel();paint()
+  })
+  if(!ok){cut.fit='contain';cut.zoom=1;cut.x=.5;panel();paint()}
 }
 function capture(){return {q:c,data:{...c,effects:c.effects.map(f=>({...f}))}}}
 function historyState(){$('#undo').disabled=!undo.length;$('#redo').disabled=!redo.length}
@@ -103,6 +127,7 @@ function pause(){
 }
 async function toggle(){
   if(playing)return pause()
+  if(c.fit==='auto'&&!tracked()){await trackFaces();return}
   try{preListen?.stop()}catch{}
   if(cursor>=c.e-.04)jump(c.s)
   const ctx=soundContext()
@@ -211,14 +236,14 @@ $('#track').onpointermove=e=>{
 }
 $('#track').onpointerup=$('#track').onpointercancel=()=>{
   const old=drag;drag=null
-  if(old?.edited){remember(old.before);panel();choices();timeline()}
+  if(old?.edited){remember(old.before);panel();choices();timeline();scheduleTracking()}
 }
 for(const [id,k] of [['start','s'],['end','e']])$('#'+id).onkeydown=e=>{
   if(!['ArrowLeft','ArrowRight'].includes(e.key))return
   e.preventDefault();e.stopPropagation();pause();remember()
   const d=e.key==='ArrowLeft'?-.1:.1
   limitRange(c.s+(k==='s'?d:0),c.e+(k==='e'?d:0),k)
-  jump(k==='s'?c.s:c.e-.03);choices();panel();timeline()
+  jump(k==='s'?c.s:c.e-.03);choices();panel();timeline();scheduleTracking()
 }
 window.addEventListener('resize',()=>timeline())
 function range(key,label,min=0,max=100){
@@ -230,13 +255,23 @@ const segment=(k,choices)=>'<div class="seg">'+Object.entries(choices).map(([v,t
 const action=(id,txt,ic='',cl='border')=>'<button class="wide '+cl+'" id="'+id+'">'+(ic?icon(ic):'')+txt+'</button>'
 const hint=t=>'<p class="hint">'+t+'</p>'
 const audioName=(b,name)=>b?hint(esc(name)+' · '+clock(b.duration,true)):''
+function framingControls(){
+  const modes={cover:'Preencher',contain:'Ajustar'}
+  if(!src.demo)modes.auto='Rostos'
+  let body=segment('fit',modes)
+  if(c.fit!=='auto')return body+range('zoom','Zoom',100,220)+range('x','Posição horizontal')
+  if(!tracked())return body+action('follow','Reenquadrar este corte','magic')
+  body+=hint(c.track.split?'Dois rostos separados ficam um acima do outro. A pessoa da esquerda aparece primeiro por padrão.':c.track.seen?'Acompanha o rosto e mantém juntos os que cabem na cena.':'Nenhum rosto detectado. A cena inteira foi preservada.')
+  if(c.track.split)body+=toggleField('reverse','Inverter topo e base')
+  return body
+}
 function panel(){
   $$('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab))
   let html=''
   if(tab==='clip'){
     html='<div class="row spread"><h2>Ajustar corte</h2><span class="duration">'+(Math.round((c.e-c.s)*10)/10).toFixed(1).replace('.',',')+' s</span></div><div class="pair">'+
     ['s','e'].map(k=>'<div><label for="v'+k+'">'+(k==='s'?'Início':'Fim')+'</label><input class="timefield" id="v'+k+'" value="'+clock(c[k],true)+'" data-time="'+k+'"><button class="flat" data-here="'+k+'">Usar posição</button></div>').join('')+'</div><hr>'+
-    '<h3>Enquadramento</h3>'+segment('fit',{cover:'Preencher',contain:'Ajustar'})+range('zoom','Zoom',100,220)+range('x','Posição horizontal')+
+    '<h3>Enquadramento</h3>'+framingControls()+(c.note?hint(esc(c.note)):'')+
     '<hr><h3>Movimento</h3>'+segment('style',{impact:'Impacto',glide:'Suave',still:'Fixo'})+toggleField('progress','Barra de progresso')+
     action('newCut','Criar corte nesta posição','plus')
   }else if(tab==='text'){
@@ -269,7 +304,7 @@ function updateTime(key,v){
   if(!Number.isFinite(v)){toast('Use minutos e segundos, por exemplo 01:15.5.');panel();return}
   remember();limitRange(key==='s'?v:c.s,key==='e'?v:c.e,key)
   if(Math.abs(c[key]-v)>.06)toast('Ajustado aos limites do vídeo e à duração máxima do corte.')
-  jump(key==='s'?c.s:c.e-.04);choices();timeline();panel()
+  jump(key==='s'?c.s:c.e-.04);choices();timeline();panel();scheduleTracking()
 }
 options.onfocusin=e=>{if(e.target.matches('[data-range],[data-field]'))editStart=capture()}
 options.onpointerdown=e=>{if(e.target.matches('[data-range]'))editStart=capture()}
@@ -302,6 +337,7 @@ options.onclick=e=>{
     pause();remember()
     if(d.k){
       c[d.k]=d.value
+      if(d.k==='fit')scheduleTracking()
       if(d.k==='tone'){c.custom=false;c.effects=c.tone==='off'?[]:autoFX(src,c,c.tone==='fun')}
       if(d.k==='accent'||d.k==='style')jump(c.s+.45)
     }
@@ -310,6 +346,7 @@ options.onclick=e=>{
     panel();timeline();return
   }
   switch(a.id){
+    case 'follow':trackFaces();break
     case 'addMusic':$('#musicFile').click();break
     case 'addVoice':$('#voiceFile').click();break
     case 'listenVoice':listen(c.voice,c.voiceVol);break
@@ -329,7 +366,7 @@ function editCaptions(){
   const cues=src.cues.filter(x=>x.s<c.e&&x.e>c.s)
   open('<h2>Revisar legendas</h2><div style="max-height:48vh;overflow:auto">'+cues.map(q=>'<label>'+clock(q.s,true)+'</label><textarea class="wide">'+esc(q.text)+'</textarea>').join('')+'</div><button class="primary" id="saveCaps">Aplicar ao vídeo</button><button data-close>Cancelar</button>')
   $('#saveCaps').onclick=()=>{
-    $('#modal textarea').forEach((t,i)=>{
+    $$('#modal textarea').forEach((t,i)=>{
       const old=cues[i].text,next=t.value.trim()
       if(old===next)return
       cues[i].text=next
@@ -377,15 +414,16 @@ function narrate(){
     toast('Narração adicionada ao corte.');listen(b,c.voiceVol)
   })
 }
-function transcribe(precise){
+function transcribe(precise,onlyClip=false){
+  const begin=onlyClip?c.s:0,finish=onlyClip?c.e:src.duration
   task('Analisando falas',async signal=>{
     const {readAudio}=await media(),worker=new Worker(new URL('./speech.js',import.meta.url),{type:'module'})
     const cues=[]
     try{
-      for(let t=0;t<src.duration;t+=84){
+      for(let t=begin;t<finish;t+=84){
         signal.throwIfAborted()
-        const end=Math.min(src.duration,t+84),label='Transcrevendo '+clock(t)+' a '+clock(end)
-        report(label,t/src.duration)
+        const end=Math.min(finish,t+84),label='Transcrevendo '+clock(t)+' a '+clock(end)
+        report(label,(t-begin)/(finish-begin))
         const b=await readAudio(src,t,end,16000,true,signal)
         const pcm=b.getChannelData(0).slice()
         const {chunks}=await analyzer(signal,worker,{action:'asr',pcm,precise},label)
@@ -397,26 +435,60 @@ function transcribe(precise){
     }finally{worker.terminate()}
     if(!cues.length)throw Error('Não encontrei falas. Os cortes existentes foram preservados.')
     return cues
-  },data=>{src.cues=data;reset();toast('Cortes atualizados. Revise a transcrição em Texto.')})
+  },data=>{
+    if(onlyClip){
+      const outside=src.cues.flatMap(q=>{
+        if(q.e<=begin||q.s>=finish)return [q]
+        return [...(q.s<begin?[{...q,e:begin}]:[]),...(q.e>finish?[{...q,s:finish}]:[])]
+      })
+      src.cues=[...outside,...data].sort((a,b)=>a.s-b.s)
+      for(const cut of cuts)if(!cut.custom&&cut.tone!=='off'&&cut.s<finish&&cut.e>begin)cut.effects=autoFX(src,cut,cut.tone==='fun')
+      c.subs=true;panel();timeline();scheduleTracking()
+    }else{src.cues=data;reset()}
+    toast('Revise a transcrição em Texto.')
+  })
 }
 $('#transcribe').onclick=()=>{
-  open('<h2>Analisar falas em português</h2><p>O reconhecimento é local. O primeiro uso baixa o modelo Whisper. Ao concluir, os cortes e ajustes serão recriados. Revise nomes e números antes de publicar.</p><label for="speechModel">Modelo de transcrição</label><select id="speechModel"><option value="base">Mais preciso · Whisper Base</option><option value="tiny">Mais rápido · Whisper Tiny</option></select><button class="primary" id="asr">Transcrever e selecionar cortes</button><button data-close>Cancelar</button>')
+  open('<h2>Analisar falas em português</h2><p>O reconhecimento é local. O primeiro uso baixa o modelo Whisper. Transcrever só o corte preserva seus ajustes. Analisar o vídeo inteiro substitui os cortes e o mapa CSV. Revise nomes e números antes de publicar.</p><label for="speechModel">Modelo de transcrição</label><select id="speechModel"><option value="base">Mais preciso · Whisper Base</option><option value="tiny">Mais rápido · Whisper Tiny</option></select><button class="primary" id="asrClip">Transcrever só este corte</button><button id="asr">Transcrever e selecionar cortes</button><button data-close>Cancelar</button>')
+  $('#asrClip').onclick=()=>{const precise=$('#speechModel').value==='base';dialog.close();transcribe(precise,true)}
   $('#asr').onclick=()=>{const precise=$('#speechModel').value==='base';dialog.close();transcribe(precise)}
+}
+$('#loadMap').onclick=()=>$('#mapFile').click()
+$('#mapFile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f||src.demo)return
+  try{
+    if(f.size>2_000_000)throw Error('Use um CSV de até 2 MB.')
+    const {cuts:rows,rejected}=parseMap(await f.text(),src.duration)
+    if(rows.length>500)throw Error('Divida o mapa em arquivos de até 500 cortes.')
+    confirmStep('Importar mapa de cortes',rows.length+' cortes de até 90 s. Confira se o vídeo tem o mesmo início do original. Isso substitui os cortes e ajustes atuais.'+(rejected?' Intervalos inválidos ou fora do vídeo ignorados — '+rejected+'.':''),'Usar mapa',()=>{
+      currentLimit='90';$('#limit').value='90';tab='clip';reset(rows)
+      $('#choices').scrollTop=0
+    })
+  }catch(error){warn(error.message)}
 }
 $('#loadCaps').onclick=()=>$('#capsFile').click()
 $('#capsFile').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return
   const cues=subtitles(await f.text()).filter(q=>q.s<src.duration)
   if(!cues.length)return warn('Não encontrei legendas dentro da duração deste vídeo.')
+  if(src.mapped){
+    confirmStep('Aplicar ao mapa','As legendas serão substituídas. Seus horários e cortes serão mantidos.','Aplicar legendas',()=>{
+      src.cues=cues
+      for(const cut of cuts)if(!cut.custom&&cut.tone!=='off')cut.effects=autoFX(src,cut,cut.tone==='fun')
+      panel();timeline();scheduleTracking()
+    })
+    return
+  }
   confirmStep('Usar legendas','Os cortes serão recalculados com '+cues.length+' trechos de fala. Os ajustes atuais serão substituídos.','Aplicar legendas',()=>{src.cues=cues;reset()})
 }
 let currentLimit,limitChosen=false
 $('#limit').onchange=e=>{
   const val=e.target.value;e.target.value=currentLimit
   const apply=()=>{limitChosen=true;currentLimit=val;$('#limit').value=val;reset()}
-  if(!undo.length&&!cuts.some(q=>q.name==='Corte manual'))apply()
+  if(!src.mapped&&!undo.length&&!cuts.some(q=>q.name==='Corte manual'))apply()
   else confirmStep('Recalcular cortes','A nova duração de até '+val+' segundos substituirá os ajustes atuais.','Recalcular',apply)
 }
+const preset=fromLink(location.hash)
 function importFile(file){
   if(!file||job)return
   const run=()=>task('Identificando os destaques',async signal=>{
@@ -432,7 +504,7 @@ function importFile(file){
         test.src=url
       })
       signal.throwIfAborted()
-      return {...source,url}
+      return {...source,url,wide:test.videoWidth>test.videoHeight}
     }catch(e){source.input.dispose();URL.revokeObjectURL(url);throw e}
     finally{test.removeAttribute('src');test.load()}
   },s=>{
@@ -441,8 +513,15 @@ function importFile(file){
     src=s;if(first&&currentLimit==='30'&&!limitChosen){currentLimit='90';$('#limit').value=currentLimit}
     video.src=s.url;video.preload='auto'
     video.onloadedmetadata=()=>{if(c)jump(c.s)}
-    tab='clip';reset()
-    toast('Cortes selecionados. Para considerar o conteúdo falado, use Analisar falas.')
+    tab='clip'
+    if(first&&preset&&preset.cuts.every(q=>q.e<=s.duration)){
+      currentLimit='90';$('#limit').value='90';reset(preset.cuts,preset.index)
+      toast('Mapa aplicado. Confira a posição das falas antes de exportar.')
+    }else{
+      reset()
+      toast(first&&preset?'O vídeo é curto demais para o mapa. Mostrando sugestões automáticas.':'Cortes selecionados. Para considerar o conteúdo falado, use Analisar falas.')
+    }
+    $('#drop small').textContent='ou arraste um arquivo aqui'
   })
   if(src.demo)run()
   else confirmStep('Substituir o vídeo?','Os cortes atuais serão descartados quando o novo arquivo estiver pronto.','Importar vídeo',run)
@@ -454,6 +533,7 @@ window.ondragleave=e=>{if(!e.relatedTarget)$('#drag').hidden=true}
 window.ondrop=e=>{e.preventDefault();$('#drag').hidden=true;if(!dialog.open)importFile(e.dataTransfer.files[0])}
 $('#export').onclick=()=>{
   pause()
+  if(c.fit==='auto'&&!tracked()){trackFaces();return}
   open('<h2>Exportar corte '+(cuts.indexOf(c)+1)+'</h2><p>Vertical 9:16 · '+clock(c.e-c.s,true)+' · 30 fps<br>O vídeo será processado neste dispositivo.</p><label for="quality">Resolução</label><select id="quality"><option value="1080">1080 × 1920 · Full HD</option><option value="720">720 × 1280 · HD</option></select><p id="codec"></p><button id="make" class="primary" disabled>Preparando…</button><button data-close>Cancelar</button>')
   let version=0
   const prepare=async()=>{
@@ -475,3 +555,7 @@ $('#export').onclick=()=>{
   $('#quality').onchange=prepare;prepare()
 }
 src=sample();currentLimit='30';$('#limit').value=currentLimit;reset()
+if(preset){
+  $('#drop small').textContent='Mapa com '+preset.cuts.length+' cortes · use o original'
+  $('#mode').textContent='Aguardando vídeo para aplicar o mapa'
+}

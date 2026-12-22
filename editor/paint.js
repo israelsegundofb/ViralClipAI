@@ -1,4 +1,5 @@
 import {captionAt,clamp} from './core.js'
+import {framingAt,rectangles} from './focus.js'
 const pi=Math.PI
 const colorways=[
   ['#343477','#d16187','#ffae72','#ffdbc0','#76416b','#281d46','#ffedbb'],
@@ -69,17 +70,26 @@ export function frame(g,src,c,t,image){
   const fade=clamp(u/.38,0,1),ease=1-(1-fade)**3
   const impulse=c.effects.reduce((v,e)=>Math.max(v,u>=e.t?Math.exp(-9*(u-e.t)):0),0)
   const zoom=(c.style==='impact'?1+.065*impulse:c.style==='glide'?1+.065*u/du:1)*c.zoom
+  const focus=c.fit==='auto'?framingAt(c.track?.frames,t):null
+  const split=focus?.kind==='split'
   if(src.demo){g.translate(W/2,H/2);g.scale(zoom,zoom);g.translate(-W/2,-H/2);coast(g,t)}
   else if(image){
     const w=image.videoWidth||image.width,h=image.videoHeight||image.height
     if(w&&h){
       const a=Math.max(W/w,H/h),b=Math.min(W/w,H/h)
-      if(c.fit==='contain'){
+      const panels=focus?rectangles(focus,w,h,W,H,c.reverse):[]
+      if(panels.length){
+        for(const r of panels)g.drawImage(image,r.x,r.y,r.width,r.dh,0,r.top,W,r.height)
+        if(split){g.fillStyle='#101216';g.fillRect(0,H/2-2,W,4)}
+      }else if(c.fit==='contain'||c.fit==='auto'){
         g.save();g.filter='blur('+Math.max(5,W*.036)+'px) brightness(45%)'
         g.drawImage(image,(W-w*a*1.25)/2,(H-h*a*1.25)/2,w*a*1.25,h*a*1.25);g.restore()
+        const sc=c.fit==='auto'?b:b*zoom
+        g.drawImage(image,(W-w*sc)*(c.fit==='auto'?.5:c.x),(H-h*sc)*(c.fit==='auto'?.5:c.y),w*sc,h*sc)
+      }else{
+        const sc=a*zoom
+        g.drawImage(image,(W-w*sc)*c.x,(H-h*sc)*c.y,w*sc,h*sc)
       }
-      const sc=(c.fit==='contain'?b:a)*zoom
-      g.drawImage(image,(W-w*sc)*c.x,(H-h*sc)*c.y,w*sc,h*sc)
     }
   }
   g.restore()
@@ -96,7 +106,7 @@ export function frame(g,src,c,t,image){
       }
       if(part)lines.push(part)
     }
-    const y=220+c.y*620,sz=c.size
+    const y=(split?640:220+.44*620)+(c.y-.44)*620,sz=split?c.size*.78:c.size
     g.save();g.globalAlpha=Math.min(1,(opening-u)*5)
     g.translate(360,y+(c.style==='glide'?(1-ease)*45:0))
     const scale=sz*(c.style==='impact'?1-.1*(1-ease)+.055*Math.sin(fade*pi):1)
@@ -121,7 +131,7 @@ export function frame(g,src,c,t,image){
     const words=sub.words,lines=[[]];let width=0
     words.forEach((w,i)=>{const m=Math.min(g.measureText(w).width,560);if(width>0&&width+m>565){lines.push([]);width=0}lines.at(-1).push({w,i,m});width+=m+13})
     lines.forEach((line,j)=>{
-      const width=line.reduce((s,q)=>s+q.m+13,0)-13,y=1008-(lines.length-1-j)*58
+      const width=line.reduce((s,q)=>s+q.m+13,0)-13,y=(split?1116:1008)-(lines.length-1-j)*58
       let x=(720-width)/2;g.fillStyle='#080911df';g.fillRect(x-15,y-29,width+30,58)
       for(const {w,i,m} of line){g.fillStyle=i===sub.idx?c.accent:'#fff';g.fillText(w,x,y,560);x+=m+13}
     })
